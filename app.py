@@ -1,405 +1,414 @@
 
-import logging
 import os
-import re
-from datetime import date
+import logging
+import requests
+from datetime import datetime, timezone
+from flask import Flask, request, jsonify
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import (
-    Application, CommandHandler, CallbackQueryHandler,
-    MessageHandler, ContextTypes, filters
+    Application,
+    CommandHandler,
+    CallbackQueryHandler,
+    MessageHandler,
+    ContextTypes,
+    filters,
 )
-from flask import Flask, request, abort
+
+# ---------------- CONFIGURATION ----------------
+
+BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
+WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "change-this-secret")
+PORT = int(os.getenv("PORT", "10000"))
+
+if not BOT_TOKEN:
+    raise RuntimeError("TELEGRAM_BOT_TOKEN is missing.")
 
 logging.basicConfig(level=logging.INFO)
-logging.getLogger("httpx").setLevel(logging.WARNING)
-
-TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
-WEBHOOK_SECRET = os.environ["WEBHOOK_SECRET"]
-PUBLIC_URL = os.environ["RENDER_EXTERNAL_URL"].rstrip("/")
-PORT = int(os.environ.get("PORT", "10000"))
+logger = logging.getLogger(__name__)
 
 app = Flask(__name__)
-bot_app = Application.builder().token(TOKEN).build()
 
-WELCOME = (
-    "💳 CC VALIDATOR\n"
-    "━━━━━━━━━━━━━━━━━━\n"
-    "Welcome to your card information utility.\n\n"
-    "Available tools include expiry-date validation, "
-    "card-network education, payment calculations and account utilities.\n\n"
-    "⚠️ This bot test live cards, CVVs, "
-    "payment authorisations or card balances."
-)
+telegram_app = Application.builder().token(BOT_TOKEN).build()
 
-def menu():
-    return InlineKeyboardMarkup([
+# Demo-only preferences and activity
+user_settings = {}
+demo_activity = [
+    "Dashboard service initialized",
+    "Demo monitoring service is running",
+    "Notification system is available",
+]
+
+# ---------------- MAIN MENU ----------------
+
+def main_menu():
+    keyboard = [
         [
-            InlineKeyboardButton("📅 Expiry Check", callback_data="expiry"),
-            InlineKeyboardButton("📚 Help", callback_data="help")
+            InlineKeyboardButton("📊 Dashboard", callback_data="dashboard"),
+            InlineKeyboardButton("📡 Live Monitor", callback_data="monitor"),
         ],
         [
-            InlineKeyboardButton("💳 Card Information", callback_data="cardinfo"),
-            InlineKeyboardButton("⚙️ Settings", callback_data="settings")
+            InlineKeyboardButton("🧾 Transactions", callback_data="transactions"),
+            InlineKeyboardButton("📈 Analytics", callback_data="analytics"),
         ],
         [
-            InlineKeyboardButton("📡 Service Status", callback_data="status")
-        ]
-    ])
+            InlineKeyboardButton("💳 Payment Links", callback_data="payments"),
+            InlineKeyboardButton("📶 NFC Centre", callback_data="nfc"),
+        ],
+        [
+            InlineKeyboardButton("🔌 Provider Status", callback_data="providers"),
+            InlineKeyboardButton("🔐 Security", callback_data="security"),
+        ],
+        [
+            InlineKeyboardButton("🔔 Notifications", callback_data="notifications"),
+            InlineKeyboardButton("⚙️ Bot Settings", callback_data="settings"),
+        ],
+        [
+            InlineKeyboardButton("🔗 API & Webhooks", callback_data="api"),
+            InlineKeyboardButton("📚 Documentation", callback_data="docs"),
+        ],
+        [
+            InlineKeyboardButton("🆘 Support", callback_data="support"),
+            InlineKeyboardButton("ℹ️ About", callback_data="about"),
+        ],
+    ]
+    return InlineKeyboardMarkup(keyboard)
+
+
+def dashboard_text():
+    now = datetime.now(timezone.utc).strftime("%d %b %Y, %H:%M UTC")
+    return (
+        "📊 *CC VALIDATOR — DEMO DASHBOARD*\n\n"
+        "🟢 Bot status: Online\n"
+        "🟢 Demo monitoring: Active\n"
+        "🟡 Payment provider: Demo mode\n"
+        "🟡 Transaction feed: Simulated\n\n"
+        "━━━━━━━━━━━━━━━━━━\n"
+        "*DEMO ACTIVITY SUMMARY*\n"
+        "• Sample transactions: 128\n"
+        "• Sample successful events: 96\n"
+        "• Sample pending events: 12\n"
+        "• Sample failed events: 20\n"
+        "━━━━━━━━━━━━━━━━━━\n"
+        f"🕒 Updated: {now}\n\n"
+        "_Demo figures only — not live payment records._"
+    )
+
+
+# ---------------- COMMANDS ----------------
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    context.user_data["awaiting_expiry"] = False
-    await update.message.reply_text(WELCOME, reply_markup=menu())
-
-async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text(
-        "📖 HELP CENTRE\n\n"
-        "Use /expiry to check an expiry date.\n"
-        "Use /validate for expiry-date validation.\n"
-        "Use /cardtype for card-network information.\n"
-        "Use /bininfo for general BIN education.\n"
-        "Use /calculator for payment calculations.\n"
-        "Use /api for integration information.\n\n"
-        "Never send full card numbers, CVVs, PINs, OTPs "
-        "or banking passwords."
-    )
-
-async def expiry_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    context.user_data["awaiting_expiry"] = True
-    await update.message.reply_text(
-        "📅 EXPIRY DATE VALIDATOR\n\n"
-        "Enter the expiry date in MM/YY format.\n"
-        "Example: 08/28\n\n"
-        "Do not enter any card number or security code."
-    )
-
-async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if not context.user_data.get("awaiting_expiry"):
-        await update.message.reply_text(
-            "Please select an option using /start."
-        )
-        return
-
-    value = update.message.text.strip()
-    context.user_data["awaiting_expiry"] = False
-
-    match = re.fullmatch(r"(0[1-9]|1[0-2])/(\d{2}|\d{4})", value)
-
-    if not match:
-        await update.message.reply_text(
-            "❌ Invalid expiry-date format.\n"
-            "Use MM/YY, for example 08/28."
-        )
-        return
-
-    month = int(match.group(1))
-    year_text = match.group(2)
-    year = int(year_text)
-
-    if len(year_text) == 2:
-        year += 2000
-
-    today = date.today()
-    expired = (year, month) < (today.year, today.month)
-
-    if expired:
-        result = "❌ This expiry date is in the past."
-    else:
-        result = "✅ This expiry date has not passed."
-
-    await update.message.reply_text(
-        result + "\n\n"
-        "This checks the date only. It does not verify "
-        "a card, account, balance or payment capability.",
-        reply_markup=menu()
-    )
-
-async def bininfo(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text(
-        "🔎 BIN INFORMATION\n\n"
-        "A Bank Identification Number (BIN), also called an "
-        "Issuer Identification Number (IIN), identifies the "
-        "issuing institution and card network.\n\n"
-        "This bot provides general educational information only. "
-        "It does not accept card numbers or perform live BIN lookups."
-    )
-
-async def cardtype(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text(
-        "💳 CARD NETWORK GUIDE\n\n"
-        "Visa — Commonly begins with 4.\n"
-        "Mastercard — Commonly uses 51–55 or 2221–2720 ranges.\n"
-        "American Express — Commonly begins with 34 or 37.\n"
-        "Discover — Uses several assigned number ranges.\n\n"
-        "These are general educational examples, not a card validation service."
-    )
-
-async def issuer(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text(
-        "🏦 ISSUER INFORMATION\n\n"
-        "Card issuers are banks or financial institutions "
-        "that provide payment cards to customers.\n\n"
-        "This service does not identify an issuer from submitted card details."
-    )
-
-async def country(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text(
-        "🌍 COUNTRY INFORMATION\n\n"
-        "Card issuing countries are generally associated with "
-        "issuer identification data. This bot does not collect "
-        "card numbers or perform individual card lookups."
-    )
-
-async def luhn(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text(
-        "🔐 CHECKSUM INFORMATION\n\n"
-        "The Luhn algorithm is a mathematical checksum used "
-        "in some payment-card numbering systems.\n\n"
-        "For safety, this bot does not accept or validate full card numbers."
-    )
-
-async def format_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text(
-        "📋 FORMAT GUIDE\n\n"
-        "Expiry date: MM/YY or MM/YYYY.\n"
-        "Month: 01–12.\n"
-        "Year: Must not be in the past.\n\n"
-        "Only expiry-date formatting is checked by this bot."
-    )
-
-async def calculator(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text(
-        "🧮 PAYMENT CALCULATOR\n\n"
-        "Use your bank or payment provider's official calculator "
-        "for transaction totals and applicable charges.\n\n"
-        "This bot does not process payments or access card accounts."
-    )
-
-async def fees(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text(
-        "💰 FEE INFORMATION\n\n"
-        "Payment fees depend on the provider, currency, "
-        "transaction type and destination.\n\n"
-        "Check your payment provider's official fee schedule "
-        "for accurate rates."
-    )
-
-async def currency(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text(
-        "🌐 CURRENCY INFORMATION\n\n"
-        "Supported currency information depends on your "
-        "payment provider. Check its official exchange-rate source "
-        "for current rates."
-    )
-
-async def amount(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text(
-        "📊 AMOUNT INFORMATION\n\n"
-        "This bot does not retrieve card balances or private "
-        "transaction amounts. Use your bank's official application "
-        "for account information."
-    )
-
-async def history(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text(
-        "📜 ACTIVITY HISTORY\n\n"
-        "This version does not maintain a persistent transaction "
-        "or card-validation history."
-    )
-
-async def profile(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = update.effective_user
-    username = f"@{user.username}" if user.username else "Not set"
-    await update.message.reply_text(
-        "👤 USER PROFILE\n\n"
-        f"Name: {user.first_name}\n"
-        f"Username: {username}\n"
-        "Account type: Standard\n"
-        "Service: CC Validator"
+    user_settings.setdefault(user.id, {"notifications": True})
+
+    message = (
+        "👋 *Welcome to CC Validator*\n\n"
+        "Your Telegram control centre for the demo dashboard.\n\n"
+        "Monitor sample activity, view system information "
+        "and manage your bot notification preferences.\n\n"
+        "🟢 System: Online\n"
+        "🟡 Mode: Demonstration\n\n"
+        "Select an option below."
     )
 
-async def balance(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
-        "💳 SERVICE BALANCE\n\n"
-        "No wallet or service-credit balance is configured "
-        "in this version. This bot cannot access bank or card balances."
+        message,
+        reply_markup=main_menu(),
+        parse_mode="Markdown",
     )
 
-async def plans(update: Update, context: ContextTypes.DEFAULT_TYPE):
+
+async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
-        "📦 SERVICE PLANS\n\n"
-        "Current version: Standard\n"
-        "Expiry-date validation: Available\n"
-        "Educational card information: Available\n"
-        "Payment processing: Not available"
+        "*Available Commands*\n\n"
+        "/start — Open dashboard\n"
+        "/dashboard — View overview\n"
+        "/status — Check bot status\n"
+        "/activity — View demo activity\n"
+        "/settings — Bot preferences\n"
+        "/help — Help information",
+        parse_mode="Markdown",
     )
 
-async def settings(update: Update, context: ContextTypes.DEFAULT_TYPE):
+
+async def dashboard(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
-        "⚙️ SETTINGS\n\n"
-        "Language: English\n"
-        "Notifications: Telegram default\n"
-        "Privacy: Do not submit card credentials.\n\n"
-        "Additional account preferences are not yet configured."
+        dashboard_text(),
+        parse_mode="Markdown",
+        reply_markup=main_menu(),
     )
 
-async def security(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text(
-        "🔐 SECURITY CENTRE\n\n"
-        "Never share your full card number, CVV, PIN, OTP, "
-        "password or recovery credentials.\n\n"
-        "This bot does not request or store payment credentials."
-    )
-
-async def api(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text(
-        "🛠 API INFORMATION\n\n"
-        "The current version runs as a Telegram bot using "
-        "a Flask webhook and Python Telegram Bot.\n\n"
-        "No public card-validation API is provided."
-    )
-
-async def docs(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text(
-        "📚 TECHNICAL DOCUMENTATION\n\n"
-        "Runtime: Python\n"
-        "Bot framework: python-telegram-bot\n"
-        "Web framework: Flask\n"
-        "Hosting: Render\n"
-        "Integration: Telegram webhook\n\n"
-        "Use /help for available user commands."
-    )
 
 async def status(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
-        "📡 SERVICE STATUS\n\n"
-        "Bot application: Online\n"
-        "Expiry-date utility: Available\n"
-        "Educational information: Available\n"
-        "Payment processing: Not enabled"
+        "🟢 *SYSTEM STATUS*\n\n"
+        "Telegram bot: Online\n"
+        "Webhook service: Available\n"
+        "Demo dashboard: Active\n"
+        "Payment integration: Not connected\n"
+        "Data mode: Simulated",
+        parse_mode="Markdown",
     )
 
-async def support(update: Update, context: ContextTypes.DEFAULT_TYPE):
+
+async def activity(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    lines = "\n".join(f"• {item}" for item in demo_activity[-10:])
     await update.message.reply_text(
-        "🆘 SUPPORT\n\n"
-        "For assistance, contact the bot administrator "
-        "through the official support channel."
+        "📡 *RECENT DEMO ACTIVITY*\n\n" + lines,
+        parse_mode="Markdown",
     )
 
-async def about(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text(
-        "💳 ABOUT CC VALIDATOR\n\n"
-        "CC Validator is an educational utility for expiry-date "
-        "format checks and general payment-card information.\n\n"
-        "It does not verify live cards or process payments."
+
+async def settings_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await show_settings(update.effective_chat.id, context)
+
+
+# ---------------- SETTINGS ----------------
+
+async def show_settings(chat_id, context):
+    enabled = user_settings.get(chat_id, {}).get("notifications", True)
+    state = "🟢 Enabled" if enabled else "🔴 Disabled"
+
+    keyboard = [
+        [InlineKeyboardButton(
+            f"Notifications: {state}",
+            callback_data="toggle_notifications"
+        )],
+        [InlineKeyboardButton("⬅️ Main Menu", callback_data="home")],
+    ]
+
+    await context.bot.send_message(
+        chat_id=chat_id,
+        text=(
+            "⚙️ *BOT SETTINGS*\n\n"
+            f"Notifications: {state}\n"
+            "Mode: Demonstration\n\n"
+            "Manage your Telegram bot preferences here."
+        ),
+        parse_mode="Markdown",
+        reply_markup=InlineKeyboardMarkup(keyboard),
     )
 
-async def terms(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text(
-        "📄 TERMS OF USE\n\n"
-        "Use this bot only for lawful educational purposes.\n"
-        "Do not submit payment credentials or personal financial data.\n"
-        "No live card verification or payment processing is provided."
-    )
 
-async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
+# ---------------- BUTTON HANDLER ----------------
+
+async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     await query.answer()
 
-    if query.data == "expiry":
-        context.user_data["awaiting_expiry"] = True
-        await query.message.reply_text(
-            "Enter expiry date as MM/YY. Example: 08/28."
+    user_id = query.from_user.id
+    choice = query.data
+
+    pages = {
+        "dashboard": dashboard_text(),
+
+        "monitor": (
+            "📡 *LIVE MONITOR — DEMO*\n\n"
+            "🟢 Monitoring service: Active\n"
+            "🟢 Event listener: Available\n"
+            "🟡 Incoming events: Simulated\n\n"
+            "The monitor displays sample system activity. "
+            "Real website events require a connected backend."
+        ),
+
+        "transactions": (
+            "🧾 *TRANSACTION CENTRE — DEMO*\n\n"
+            "Sample records: 128\n"
+            "Successful: 96\n"
+            "Pending: 12\n"
+            "Failed: 20\n\n"
+            "_These are example figures, not actual transactions._"
+        ),
+
+        "analytics": (
+            "📈 *ANALYTICS — DEMO*\n\n"
+            "Sample activity: 128 events\n"
+            "Sample success rate: 75%\n"
+            "Sample pending rate: 9.4%\n"
+            "Sample failure rate: 15.6%\n\n"
+            "_Illustrative analytics only._"
+        ),
+
+        "payments": (
+            "🔗 *PAYMENT LINKS*\n\n"
+            "Demo payment-link interface: Available\n"
+            "Live payment provider: Not connected\n\n"
+            "Connect a legitimate payment provider "
+            "before displaying or managing real payment links."
+        ),
+
+        "nfc": (
+            "📶 *NFC CENTRE*\n\n"
+            "NFC information centre: Available\n"
+            "Demo diagnostics: Available\n\n"
+            "This section does not read or collect payment-card "
+            "numbers, PINs, CVVs or other payment credentials."
+        ),
+
+        "providers": (
+            "🔌 *PROVIDER STATUS*\n\n"
+            "Telegram API: 🟢 Connected\n"
+            "Dashboard backend: 🟡 Demo mode\n"
+            "Payment provider: ⚪ Not connected\n"
+            "External event feed: ⚪ Not connected"
+        ),
+
+        "security": (
+            "🔐 *SECURITY CENTRE*\n\n"
+            "Bot webhook: Configured\n"
+            "Sensitive data collection: Disabled\n"
+            "Demo mode: Active\n\n"
+            "Never send passwords, OTPs, PINs, CVVs "
+            "or private keys to this bot."
+        ),
+
+        "api": (
+            "🔗 *API & WEBHOOKS*\n\n"
+            "Telegram webhook: Available\n"
+            "Demo API: Active\n"
+            "Website event integration: Not connected\n\n"
+            "A real website event feed requires an authenticated "
+            "backend-to-bot integration."
+        ),
+
+        "docs": (
+            "📚 *DOCUMENTATION*\n\n"
+            "Use /start to open the dashboard.\n"
+            "Use /status to check system availability.\n"
+            "Use /activity to view sample activity.\n"
+            "Use /settings to manage notifications."
+        ),
+
+        "support": (
+            "🆘 *SUPPORT CENTRE*\n\n"
+            "The demo support section is available.\n"
+            "Contact your system administrator for assistance."
+        ),
+
+        "about": (
+            "ℹ️ *ABOUT CC VALIDATOR*\n\n"
+            "A Telegram companion dashboard demonstration.\n\n"
+            "Version: 1.0\n"
+            "Environment: Demo\n"
+            "Status: Online"
+        ),
+    }
+
+    if choice == "home":
+        await query.edit_message_text(
+            "🏠 *MAIN DASHBOARD*\n\nSelect a section below.",
+            parse_mode="Markdown",
+            reply_markup=main_menu(),
         )
-    elif query.data == "help":
-        await query.message.reply_text(
-            "Use /help for instructions. Never send card details."
+        return
+
+    if choice == "settings":
+        enabled = user_settings.get(user_id, {}).get("notifications", True)
+        state = "🟢 Enabled" if enabled else "🔴 Disabled"
+        keyboard = [
+            [InlineKeyboardButton(
+                f"Notifications: {state}",
+                callback_data="toggle_notifications"
+            )],
+            [InlineKeyboardButton("⬅️ Main Menu", callback_data="home")],
+        ]
+        await query.edit_message_text(
+            "⚙️ *BOT SETTINGS*\n\n"
+            f"Notifications: {state}\n"
+            "Mode: Demonstration",
+            parse_mode="Markdown",
+            reply_markup=InlineKeyboardMarkup(keyboard),
         )
-    elif query.data == "cardinfo":
-        await cardtype(update, context)
-    elif query.data == "settings":
-        await settings(update, context)
-    elif query.data == "status":
-        await status(update, context)
+        return
 
-async def reject_non_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if update.message:
-        await update.message.reply_text(
-            "Please use text commands only. Do not send card images or credentials."
+    if choice == "notifications":
+        enabled = user_settings.get(user_id, {}).get("notifications", True)
+        state = "Enabled" if enabled else "Disabled"
+        keyboard = [
+            [InlineKeyboardButton(
+                f"Notifications: {state}",
+                callback_data="toggle_notifications"
+            )],
+            [InlineKeyboardButton("⬅️ Main Menu", callback_data="home")],
+        ]
+        await query.edit_message_text(
+            "🔔 *NOTIFICATION PREFERENCES*\n\n"
+            f"Current setting: {state}",
+            parse_mode="Markdown",
+            reply_markup=InlineKeyboardMarkup(keyboard),
         )
+        return
 
-# Register command handlers
-handlers = {
-    "start": start,
-    "help": help_cmd,
-    "validate": expiry_cmd,
-    "expiry": expiry_cmd,
-    "bininfo": bininfo,
-    "cardtype": cardtype,
-    "issuer": issuer,
-    "country": country,
-    "luhn": luhn,
-    "format": format_cmd,
-    "calculator": calculator,
-    "fees": fees,
-    "currency": currency,
-    "amount": amount,
-    "history": history,
-    "profile": profile,
-    "balance": balance,
-    "plans": plans,
-    "settings": settings,
-    "security": security,
-    "api": api,
-    "docs": docs,
-    "status": status,
-    "support": support,
-    "about": about,
-    "terms": terms,
-}
+    if choice == "toggle_notifications":
+        current = user_settings.get(user_id, {}).get("notifications", True)
+        user_settings[user_id] = {"notifications": not current}
+        enabled = user_settings[user_id]["notifications"]
+        state = "Enabled" if enabled else "Disabled"
 
-for command, handler in handlers.items():
-    bot_app.add_handler(CommandHandler(command, handler))
+        await query.edit_message_text(
+            f"🔔 *Notifications {state}*\n\n"
+            "Your preference has been updated.",
+            parse_mode="Markdown",
+            reply_markup=InlineKeyboardMarkup([
+                [InlineKeyboardButton("⬅️ Main Menu", callback_data="home")]
+            ]),
+        )
+        return
 
-bot_app.add_handler(CallbackQueryHandler(buttons))
-bot_app.add_handler(
-    MessageHandler(filters.TEXT & ~filters.COMMAND, handle_text)
-)
-bot_app.add_handler(
-    MessageHandler(~filters.TEXT, reject_non_text)
-)
+    text = pages.get(choice, "Section unavailable.")
+    await query.edit_message_text(
+        text,
+        parse_mode="Markdown",
+        reply_markup=InlineKeyboardMarkup([
+            [InlineKeyboardButton("⬅️ Main Menu", callback_data="home")]
+        ]),
+    )
 
-@app.get("/")
+
+# ---------------- TELEGRAM WEBHOOK ----------------
+
+async def process_update(data):
+    update = Update.de_json(data, telegram_app.bot)
+    await telegram_app.process_update(update)
+
+
+@app.route("/")
+def home():
+    return jsonify({
+        "service": "CC Validator Telegram Bot",
+        "status": "online",
+        "mode": "demo",
+    })
+
+
+@app.route("/health")
 def health():
-    return "CC Validator bot is running.", 200
+    return jsonify({"status": "healthy"})
 
-@app.post("/webhook/" + WEBHOOK_SECRET)
-def webhook():
-    if request.headers.get("content-type", "").split(";")[0] != "application/json":
-        abort(403)
 
-    update = Update.de_json(request.get_json(force=True), bot_app.bot)
+@app.route(f"/webhook/{WEBHOOK_SECRET}", methods=["POST"])
+def telegram_webhook():
+    try:
+        data = request.get_json(force=True)
+        import asyncio
+        asyncio.run(process_update(data))
+        return jsonify({"ok": True})
+    except Exception:
+        logger.exception("Telegram webhook error")
+        return jsonify({"ok": False}), 500
 
-    import asyncio
 
-    async def process():
-        await bot_app.initialize()
-        try:
-            await bot_app.process_update(update)
-        finally:
-            await bot_app.shutdown()
+# ---------------- REGISTER HANDLERS ----------------
 
-    asyncio.run(process())
-    return "ok", 200
+telegram_app.add_handler(CommandHandler("start", start))
+telegram_app.add_handler(CommandHandler("help", help_command))
+telegram_app.add_handler(CommandHandler("dashboard", dashboard))
+telegram_app.add_handler(CommandHandler("status", status))
+telegram_app.add_handler(CommandHandler("activity", activity))
+telegram_app.add_handler(CommandHandler("settings", settings_command))
+telegram_app.add_handler(CallbackQueryHandler(button_handler))
+
+
+# ---------------- START SERVER ----------------
 
 if __name__ == "__main__":
-    import asyncio
-
-    async def setup():
-        await bot_app.initialize()
-        await bot_app.start()
-        await bot_app.bot.set_webhook(
-            f"{PUBLIC_URL}/webhook/{WEBHOOK_SECRET}"
-        )
-
-    asyncio.run(setup())
     app.run(host="0.0.0.0", port=PORT)
