@@ -367,8 +367,12 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
 # ---------------- TELEGRAM WEBHOOK ----------------
 
 async def process_update(data):
-    update = Update.de_json(data, telegram_app.bot)
-    await telegram_app.process_update(update)
+    await telegram_app.initialize()
+    try:
+        update = Update.de_json(data, telegram_app.bot)
+        await telegram_app.process_update(update)
+    finally:
+        await telegram_app.shutdown()
 
 
 @app.route("/")
