@@ -4,383 +4,475 @@ import logging
 import requests
 from datetime import datetime, timezone
 from flask import Flask, request, jsonify
-from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
-from telegram.ext import (
-    Application,
-    CommandHandler,
-    CallbackQueryHandler,
-    MessageHandler,
-    ContextTypes,
-    filters,
-)
 
-# ---------------- CONFIGURATION ----------------
+# ================= CONFIGURATION =================
 
 BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
-WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "change-this-secret")
+WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET")
 PORT = int(os.getenv("PORT", "10000"))
 
-if not BOT_TOKEN:
-    raise RuntimeError("TELEGRAM_BOT_TOKEN is missing.")
+if not BOT_TOKEN or not WEBHOOK_SECRET:
+    raise RuntimeError("Missing Telegram bot environment settings.")
 
-logging.basicConfig(level=logging.INFO)
-logger = logging.getLogger(__name__)
+TELEGRAM_API = f"https://api.telegram.org/bot{BOT_TOKEN}"
 
 app = Flask(__name__)
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger("CCValidator")
 
-telegram_app = Application.builder().token(BOT_TOKEN).build()
-
-# Demo-only preferences and activity
+# Demo preferences (reset when the service restarts)
 user_settings = {}
-demo_activity = [
-    "Dashboard service initialized",
-    "Demo monitoring service is running",
-    "Notification system is available",
-]
 
-# ---------------- MAIN MENU ----------------
+# ================= TELEGRAM FUNCTIONS =================
 
-def main_menu():
-    keyboard = [
-        [
-            InlineKeyboardButton("📊 Dashboard", callback_data="dashboard"),
-            InlineKeyboardButton("📡 Live Monitor", callback_data="monitor"),
-        ],
-        [
-            InlineKeyboardButton("🧾 Transactions", callback_data="transactions"),
-            InlineKeyboardButton("📈 Analytics", callback_data="analytics"),
-        ],
-        [
-            InlineKeyboardButton("💳 Payment Links", callback_data="payments"),
-            InlineKeyboardButton("📶 NFC Centre", callback_data="nfc"),
-        ],
-        [
-            InlineKeyboardButton("🔌 Provider Status", callback_data="providers"),
-            InlineKeyboardButton("🔐 Security", callback_data="security"),
-        ],
-        [
-            InlineKeyboardButton("🔔 Notifications", callback_data="notifications"),
-            InlineKeyboardButton("⚙️ Bot Settings", callback_data="settings"),
-        ],
-        [
-            InlineKeyboardButton("🔗 API & Webhooks", callback_data="api"),
-            InlineKeyboardButton("📚 Documentation", callback_data="docs"),
-        ],
-        [
-            InlineKeyboardButton("🆘 Support", callback_data="support"),
-            InlineKeyboardButton("ℹ️ About", callback_data="about"),
-        ],
-    ]
-    return InlineKeyboardMarkup(keyboard)
+def telegram_request(method, payload):
+    try:
+        response = requests.post(
+            f"{TELEGRAM_API}/{method}",
+            json=payload,
+            timeout=20
+        )
+        response.raise_for_status()
+        return response.json()
+    except requests.RequestException:
+        logger.exception("Telegram API request failed")
+        return None
 
 
-def dashboard_text():
-    now = datetime.now(timezone.utc).strftime("%d %b %Y, %H:%M UTC")
-    return (
-        "📊 *CC VALIDATOR — DEMO DASHBOARD*\n\n"
-        "🟢 Bot status: Online\n"
-        "🟢 Demo monitoring: Active\n"
-        "🟡 Payment provider: Demo mode\n"
-        "🟡 Transaction feed: Simulated\n\n"
-        "━━━━━━━━━━━━━━━━━━\n"
-        "*DEMO ACTIVITY SUMMARY*\n"
-        "• Sample transactions: 128\n"
-        "• Sample successful events: 96\n"
-        "• Sample pending events: 12\n"
-        "• Sample failed events: 20\n"
-        "━━━━━━━━━━━━━━━━━━\n"
-        f"🕒 Updated: {now}\n\n"
-        "_Demo figures only — not live payment records._"
-    )
-
-
-# ---------------- COMMANDS ----------------
-
-async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    user = update.effective_user
-    user_settings.setdefault(user.id, {"notifications": True})
-
-    message = (
-        "👋 *Welcome to CC Validator*\n\n"
-        "Your Telegram control centre for the demo dashboard.\n\n"
-        "Monitor sample activity, view system information "
-        "and manage your bot notification preferences.\n\n"
-        "🟢 System: Online\n"
-        "🟡 Mode: Demonstration\n\n"
-        "Select an option below."
-    )
-
-    await update.message.reply_text(
-        message,
-        reply_markup=main_menu(),
-        parse_mode="Markdown",
-    )
-
-
-async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text(
-        "*Available Commands*\n\n"
-        "/start — Open dashboard\n"
-        "/dashboard — View overview\n"
-        "/status — Check bot status\n"
-        "/activity — View demo activity\n"
-        "/settings — Bot preferences\n"
-        "/help — Help information",
-        parse_mode="Markdown",
-    )
-
-
-async def dashboard(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text(
-        dashboard_text(),
-        parse_mode="Markdown",
-        reply_markup=main_menu(),
-    )
-
-
-async def status(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text(
-        "🟢 *SYSTEM STATUS*\n\n"
-        "Telegram bot: Online\n"
-        "Webhook service: Available\n"
-        "Demo dashboard: Active\n"
-        "Payment integration: Not connected\n"
-        "Data mode: Simulated",
-        parse_mode="Markdown",
-    )
-
-
-async def activity(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    lines = "\n".join(f"• {item}" for item in demo_activity[-10:])
-    await update.message.reply_text(
-        "📡 *RECENT DEMO ACTIVITY*\n\n" + lines,
-        parse_mode="Markdown",
-    )
-
-
-async def settings_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await show_settings(update.effective_chat.id, context)
-
-
-# ---------------- SETTINGS ----------------
-
-async def show_settings(chat_id, context):
-    enabled = user_settings.get(chat_id, {}).get("notifications", True)
-    state = "🟢 Enabled" if enabled else "🔴 Disabled"
-
-    keyboard = [
-        [InlineKeyboardButton(
-            f"Notifications: {state}",
-            callback_data="toggle_notifications"
-        )],
-        [InlineKeyboardButton("⬅️ Main Menu", callback_data="home")],
-    ]
-
-    await context.bot.send_message(
-        chat_id=chat_id,
-        text=(
-            "⚙️ *BOT SETTINGS*\n\n"
-            f"Notifications: {state}\n"
-            "Mode: Demonstration\n\n"
-            "Manage your Telegram bot preferences here."
-        ),
-        parse_mode="Markdown",
-        reply_markup=InlineKeyboardMarkup(keyboard),
-    )
-
-
-# ---------------- BUTTON HANDLER ----------------
-
-async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    query = update.callback_query
-    await query.answer()
-
-    user_id = query.from_user.id
-    choice = query.data
-
-    pages = {
-        "dashboard": dashboard_text(),
-
-        "monitor": (
-            "📡 *LIVE MONITOR — DEMO*\n\n"
-            "🟢 Monitoring service: Active\n"
-            "🟢 Event listener: Available\n"
-            "🟡 Incoming events: Simulated\n\n"
-            "The monitor displays sample system activity. "
-            "Real website events require a connected backend."
-        ),
-
-        "transactions": (
-            "🧾 *TRANSACTION CENTRE — DEMO*\n\n"
-            "Sample records: 128\n"
-            "Successful: 96\n"
-            "Pending: 12\n"
-            "Failed: 20\n\n"
-            "_These are example figures, not actual transactions._"
-        ),
-
-        "analytics": (
-            "📈 *ANALYTICS — DEMO*\n\n"
-            "Sample activity: 128 events\n"
-            "Sample success rate: 75%\n"
-            "Sample pending rate: 9.4%\n"
-            "Sample failure rate: 15.6%\n\n"
-            "_Illustrative analytics only._"
-        ),
-
-        "payments": (
-            "🔗 *PAYMENT LINKS*\n\n"
-            "Demo payment-link interface: Available\n"
-            "Live payment provider: Not connected\n\n"
-            "Connect a legitimate payment provider "
-            "before displaying or managing real payment links."
-        ),
-
-        "nfc": (
-            "📶 *NFC CENTRE*\n\n"
-            "NFC information centre: Available\n"
-            "Demo diagnostics: Available\n\n"
-            "This section does not read or collect payment-card "
-            "numbers, PINs, CVVs or other payment credentials."
-        ),
-
-        "providers": (
-            "🔌 *PROVIDER STATUS*\n\n"
-            "Telegram API: 🟢 Connected\n"
-            "Dashboard backend: 🟡 Demo mode\n"
-            "Payment provider: ⚪ Not connected\n"
-            "External event feed: ⚪ Not connected"
-        ),
-
-        "security": (
-            "🔐 *SECURITY CENTRE*\n\n"
-            "Bot webhook: Configured\n"
-            "Sensitive data collection: Disabled\n"
-            "Demo mode: Active\n\n"
-            "Never send passwords, OTPs, PINs, CVVs "
-            "or private keys to this bot."
-        ),
-
-        "api": (
-            "🔗 *API & WEBHOOKS*\n\n"
-            "Telegram webhook: Available\n"
-            "Demo API: Active\n"
-            "Website event integration: Not connected\n\n"
-            "A real website event feed requires an authenticated "
-            "backend-to-bot integration."
-        ),
-
-        "docs": (
-            "📚 *DOCUMENTATION*\n\n"
-            "Use /start to open the dashboard.\n"
-            "Use /status to check system availability.\n"
-            "Use /activity to view sample activity.\n"
-            "Use /settings to manage notifications."
-        ),
-
-        "support": (
-            "🆘 *SUPPORT CENTRE*\n\n"
-            "The demo support section is available.\n"
-            "Contact your system administrator for assistance."
-        ),
-
-        "about": (
-            "ℹ️ *ABOUT CC VALIDATOR*\n\n"
-            "A Telegram companion dashboard demonstration.\n\n"
-            "Version: 1.0\n"
-            "Environment: Demo\n"
-            "Status: Online"
-        ),
+def send_message(chat_id, text, keyboard=None):
+    payload = {
+        "chat_id": chat_id,
+        "text": text,
+        "parse_mode": "HTML"
     }
 
-    if choice == "home":
-        await query.edit_message_text(
-            "🏠 *MAIN DASHBOARD*\n\nSelect a section below.",
-            parse_mode="Markdown",
-            reply_markup=main_menu(),
-        )
-        return
+    if keyboard:
+        payload["reply_markup"] = keyboard
 
-    if choice == "settings":
-        enabled = user_settings.get(user_id, {}).get("notifications", True)
-        state = "🟢 Enabled" if enabled else "🔴 Disabled"
-        keyboard = [
-            [InlineKeyboardButton(
-                f"Notifications: {state}",
-                callback_data="toggle_notifications"
-            )],
-            [InlineKeyboardButton("⬅️ Main Menu", callback_data="home")],
+    return telegram_request("sendMessage", payload)
+
+
+def answer_callback(callback_id):
+    telegram_request("answerCallbackQuery", {
+        "callback_query_id": callback_id
+    })
+
+
+def edit_message(chat_id, message_id, text, keyboard=None):
+    payload = {
+        "chat_id": chat_id,
+        "message_id": message_id,
+        "text": text,
+        "parse_mode": "HTML"
+    }
+
+    if keyboard:
+        payload["reply_markup"] = keyboard
+
+    return telegram_request("editMessageText", payload)
+
+
+# ================= MENUS =================
+
+def main_keyboard():
+    return {
+        "inline_keyboard": [
+            [
+                {"text": "📊 Dashboard", "callback_data": "dashboard"},
+                {"text": "📡 Live Monitor", "callback_data": "monitor"}
+            ],
+            [
+                {"text": "🧾 Activity", "callback_data": "activity"},
+                {"text": "📈 Analytics", "callback_data": "analytics"}
+            ],
+            [
+                {"text": "🔗 Payment Links", "callback_data": "payments"},
+                {"text": "📶 NFC Centre", "callback_data": "nfc"}
+            ],
+            [
+                {"text": "🔌 Provider Status", "callback_data": "providers"},
+                {"text": "🔐 Security", "callback_data": "security"}
+            ],
+            [
+                {"text": "🔔 Notifications", "callback_data": "notifications"},
+                {"text": "⚙️ Bot Settings", "callback_data": "settings"}
+            ],
+            [
+                {"text": "🔗 API & Webhooks", "callback_data": "api"},
+                {"text": "📚 Documentation", "callback_data": "docs"}
+            ],
+            [
+                {"text": "🆘 Support", "callback_data": "support"},
+                {"text": "ℹ️ About", "callback_data": "about"}
+            ]
         ]
-        await query.edit_message_text(
-            "⚙️ *BOT SETTINGS*\n\n"
-            f"Notifications: {state}\n"
-            "Mode: Demonstration",
-            parse_mode="Markdown",
-            reply_markup=InlineKeyboardMarkup(keyboard),
-        )
-        return
+    }
 
-    if choice == "notifications":
-        enabled = user_settings.get(user_id, {}).get("notifications", True)
-        state = "Enabled" if enabled else "Disabled"
-        keyboard = [
-            [InlineKeyboardButton(
-                f"Notifications: {state}",
-                callback_data="toggle_notifications"
-            )],
-            [InlineKeyboardButton("⬅️ Main Menu", callback_data="home")],
+
+def back_keyboard():
+    return {
+        "inline_keyboard": [
+            [{"text": "⬅️ Main Dashboard", "callback_data": "home"}]
         ]
-        await query.edit_message_text(
-            "🔔 *NOTIFICATION PREFERENCES*\n\n"
-            f"Current setting: {state}",
-            parse_mode="Markdown",
-            reply_markup=InlineKeyboardMarkup(keyboard),
-        )
-        return
+    }
 
-    if choice == "toggle_notifications":
-        current = user_settings.get(user_id, {}).get("notifications", True)
-        user_settings[user_id] = {"notifications": not current}
-        enabled = user_settings[user_id]["notifications"]
-        state = "Enabled" if enabled else "Disabled"
 
-        await query.edit_message_text(
-            f"🔔 *Notifications {state}*\n\n"
-            "Your preference has been updated.",
-            parse_mode="Markdown",
-            reply_markup=InlineKeyboardMarkup([
-                [InlineKeyboardButton("⬅️ Main Menu", callback_data="home")]
-            ]),
-        )
-        return
+def settings_keyboard(user_id):
+    enabled = user_settings.get(user_id, True)
+    label = "🟢 Notifications ON" if enabled else "🔴 Notifications OFF"
 
-    text = pages.get(choice, "Section unavailable.")
-    await query.edit_message_text(
-        text,
-        parse_mode="Markdown",
-        reply_markup=InlineKeyboardMarkup([
-            [InlineKeyboardButton("⬅️ Main Menu", callback_data="home")]
-        ]),
+    return {
+        "inline_keyboard": [
+            [{"text": label, "callback_data": "toggle_notifications"}],
+            [{"text": "⬅️ Main Dashboard", "callback_data": "home"}]
+        ]
+    }
+
+
+# ================= DASHBOARD CONTENT =================
+
+def dashboard_text():
+    now = datetime.now(timezone.utc).strftime("%d %b %Y — %H:%M UTC")
+
+    return (
+        "📊 <b>CC VALIDATOR</b>\n"
+        "<b>Control Dashboard</b>\n\n"
+        "🟢 Bot status: Online\n"
+        "🟢 Dashboard service: Running\n"
+        "🟡 Website connection: Demo mode\n\n"
+        "━━━━━━━━━━━━━━━━━━\n"
+        "<b>DEMO OVERVIEW</b>\n\n"
+        "📌 Sample activity: 128\n"
+        "🟢 Sample completed: 96\n"
+        "🟡 Sample pending: 12\n"
+        "🔴 Sample unsuccessful: 20\n\n"
+        "━━━━━━━━━━━━━━━━━━\n"
+        f"🕒 Updated: {now}\n\n"
+        "<i>Demonstration figures, not live records.</i>"
     )
 
 
-# ---------------- TELEGRAM WEBHOOK ----------------
+PAGES = {
+    "monitor": (
+        "📡 <b>LIVE MONITOR</b>\n\n"
+        "🟢 Monitoring interface: Available\n"
+        "🟢 Bot service: Online\n"
+        "🟡 Website event feed: Not connected\n\n"
+        "This page currently displays demo status. "
+        "Real website updates require a backend connection."
+    ),
 
-async def process_update(data):
-    await telegram_app.initialize()
-    try:
-        update = Update.de_json(data, telegram_app.bot)
-        await telegram_app.process_update(update)
-    finally:
-        await telegram_app.shutdown()
+    "activity": (
+        "🧾 <b>ACTIVITY CENTRE</b>\n\n"
+        "Recent demonstration activity:\n\n"
+        "🟢 Dashboard service started\n"
+        "🟢 Telegram connection available\n"
+        "🟢 Notification module ready\n"
+        "🟡 Website event integration pending\n\n"
+        "<i>Sample activity only.</i>"
+    ),
 
+    "analytics": (
+        "📈 <b>ANALYTICS</b>\n\n"
+        "Sample activity: 128\n"
+        "Sample completed: 96\n"
+        "Sample pending: 12\n"
+        "Sample unsuccessful: 20\n\n"
+        "Sample completion rate: 75%\n\n"
+        "<i>Illustrative figures only.</i>"
+    ),
+
+    "payments": (
+        "🔗 <b>PAYMENT LINKS</b>\n\n"
+        "Payment links section: Available\n"
+        "Payment provider: Not connected\n"
+        "Environment: Demonstration\n\n"
+        "A legitimate payment-provider integration "
+        "is required for real payment information."
+    ),
+
+    "nfc": (
+        "📶 <b>NFC CENTRE</b>\n\n"
+        "NFC information: Available\n"
+        "Demo diagnostics: Available\n"
+        "Connection status: Informational\n\n"
+        "This section does not collect payment-card "
+        "credentials or PIN information."
+    ),
+
+    "providers": (
+        "🔌 <b>PROVIDER STATUS</b>\n\n"
+        "Telegram API: 🟢 Connected\n"
+        "Bot backend: 🟢 Running\n"
+        "Website backend: 🟡 Not connected\n"
+        "Payment provider: ⚪ Not connected\n"
+        "External event feed: ⚪ Not connected"
+    ),
+
+    "security": (
+        "🔐 <b>SECURITY CENTRE</b>\n\n"
+        "Telegram connection: Active\n"
+        "Webhook endpoint: Configured\n"
+        "Environment variables: In use\n"
+        "Demo mode: Active\n\n"
+        "Never send passwords, OTPs, PINs, CVVs "
+        "or private keys to the bot."
+    ),
+
+    "api": (
+        "🔗 <b>API & WEBHOOKS</b>\n\n"
+        "Telegram webhook: Available\n"
+        "Bot API: Active\n"
+        "Website integration: Pending\n"
+        "External event feed: Not connected\n\n"
+        "Real website events require an authenticated "
+        "connection from the website backend."
+    ),
+
+    "docs": (
+        "📚 <b>DOCUMENTATION</b>\n\n"
+        "/start — Open dashboard\n"
+        "/dashboard — Dashboard overview\n"
+        "/status — Service status\n"
+        "/activity — Recent demo activity\n"
+        "/settings — Bot preferences\n"
+        "/help — Command guide"
+    ),
+
+    "support": (
+        "🆘 <b>SUPPORT CENTRE</b>\n\n"
+        "The support section is available.\n\n"
+        "For assistance with the bot, contact "
+        "your system administrator."
+    ),
+
+    "about": (
+        "ℹ️ <b>ABOUT CC VALIDATOR</b>\n\n"
+        "Telegram companion dashboard\n\n"
+        "Version: 2.0\n"
+        "Environment: Demonstration\n"
+        "Service: Online\n"
+        "Interface: Telegram"
+    )
+}
+
+
+# ================= COMMAND HANDLERS =================
+
+def handle_start(chat_id, user_id):
+    user_settings.setdefault(user_id, True)
+
+    text = (
+        "👋 <b>Welcome to CC Validator</b>\n\n"
+        "Your Telegram dashboard is ready.\n\n"
+        "Monitor system information, explore activity, "
+        "view analytics and manage your bot preferences.\n\n"
+        "🟢 System: Online\n"
+        "🟡 Environment: Demonstration\n\n"
+        "Select a section below."
+    )
+
+    send_message(chat_id, text, main_keyboard())
+
+
+def handle_status(chat_id):
+    send_message(
+        chat_id,
+        "🟢 <b>SYSTEM STATUS</b>\n\n"
+        "Telegram bot: Online\n"
+        "Bot backend: Running\n"
+        "Dashboard: Available\n"
+        "Website connection: Demo mode\n"
+        "Payment integration: Not connected",
+        back_keyboard()
+    )
+
+
+def handle_activity(chat_id):
+    send_message(
+        chat_id,
+        PAGES["activity"],
+        back_keyboard()
+    )
+
+
+def handle_settings(chat_id, user_id):
+    enabled = user_settings.get(user_id, True)
+    state = "Enabled" if enabled else "Disabled"
+
+    send_message(
+        chat_id,
+        "⚙️ <b>BOT SETTINGS</b>\n\n"
+        f"Notifications: {state}\n"
+        "Environment: Demonstration\n\n"
+        "Use the button below to change your notification preference.",
+        settings_keyboard(user_id)
+    )
+
+
+def handle_help(chat_id):
+    send_message(
+        chat_id,
+        "📚 <b>COMMAND GUIDE</b>\n\n"
+        "/start — Open dashboard\n"
+        "/dashboard — View overview\n"
+        "/status — Check system status\n"
+        "/activity — View activity\n"
+        "/settings — Manage preferences\n"
+        "/help — Show this guide",
+        back_keyboard()
+    )
+
+
+# ================= CALLBACK HANDLER =================
+
+def handle_callback(callback):
+    callback_id = callback.get("id")
+    data = callback.get("data", "")
+    message = callback.get("message", {})
+    chat_id = message.get("chat", {}).get("id")
+    message_id = message.get("message_id")
+    user_id = callback.get("from", {}).get("id")
+
+    answer_callback(callback_id)
+
+    if not chat_id or not message_id:
+        return
+
+    if data == "home":
+        edit_message(
+            chat_id,
+            message_id,
+            "🏠 <b>CC VALIDATOR DASHBOARD</b>\n\nSelect a section.",
+            main_keyboard()
+        )
+        return
+
+    if data == "dashboard":
+        edit_message(
+            chat_id,
+            message_id,
+            dashboard_text(),
+            back_keyboard()
+        )
+        return
+
+    if data == "settings":
+        enabled = user_settings.get(user_id, True)
+        state = "Enabled" if enabled else "Disabled"
+
+        edit_message(
+            chat_id,
+            message_id,
+            "⚙️ <b>BOT SETTINGS</b>\n\n"
+            f"Notifications: {state}\n"
+            "Environment: Demonstration",
+            settings_keyboard(user_id)
+        )
+        return
+
+    if data == "notifications":
+        enabled = user_settings.get(user_id, True)
+        state = "Enabled" if enabled else "Disabled"
+
+        edit_message(
+            chat_id,
+            message_id,
+            "🔔 <b>NOTIFICATIONS</b>\n\n"
+            f"Current preference: {state}",
+            settings_keyboard(user_id)
+        )
+        return
+
+    if data == "toggle_notifications":
+        current = user_settings.get(user_id, True)
+        user_settings[user_id] = not current
+
+        state = "Enabled" if not current else "Disabled"
+
+        edit_message(
+            chat_id,
+            message_id,
+            "🔔 <b>NOTIFICATION PREFERENCE UPDATED</b>\n\n"
+            f"Notifications: {state}",
+            settings_keyboard(user_id)
+        )
+        return
+
+    if data in PAGES:
+        edit_message(
+            chat_id,
+            message_id,
+            PAGES[data],
+            back_keyboard()
+        )
+        return
+
+    edit_message(
+        chat_id,
+        message_id,
+        "Section unavailable.",
+        back_keyboard()
+    )
+
+
+# ================= INCOMING TELEGRAM UPDATES =================
+
+def process_update(data):
+    if "callback_query" in data:
+        handle_callback(data["callback_query"])
+        return
+
+    message = data.get("message")
+
+    if not message:
+        return
+
+    chat_id = message.get("chat", {}).get("id")
+    user_id = message.get("from", {}).get("id")
+    text = message.get("text", "").strip()
+
+    if not chat_id or not user_id:
+        return
+
+    command = text.split()[0].lower().split("@")[0] if text else ""
+
+    if command == "/start":
+        handle_start(chat_id, user_id)
+
+    elif command == "/help":
+        handle_help(chat_id)
+
+    elif command == "/dashboard":
+        send_message(chat_id, dashboard_text(), main_keyboard())
+
+    elif command == "/status":
+        handle_status(chat_id)
+
+    elif command == "/activity":
+        handle_activity(chat_id)
+
+    elif command == "/settings":
+        handle_settings(chat_id, user_id)
+
+    else:
+        send_message(
+            chat_id,
+            "I didn't recognise that command.\n\n"
+            "Use /start to open your dashboard or /help "
+            "to see the available commands.",
+            main_keyboard()
+        )
+
+
+# ================= FLASK ROUTES =================
 
 @app.route("/")
 def home():
     return jsonify({
         "service": "CC Validator Telegram Bot",
         "status": "online",
-        "mode": "demo",
+        "version": "2.0"
     })
 
 
@@ -392,27 +484,24 @@ def health():
 @app.route(f"/webhook/{WEBHOOK_SECRET}", methods=["POST"])
 def telegram_webhook():
     try:
-        data = request.get_json(force=True)
-        import asyncio
-        asyncio.run(process_update(data))
+        data = request.get_json(silent=True)
+
+        if not data:
+            return jsonify({"ok": False, "error": "Invalid update"}), 400
+
+        process_update(data)
+
         return jsonify({"ok": True})
+
     except Exception:
-        logger.exception("Telegram webhook error")
+        logger.exception("Webhook processing failed")
         return jsonify({"ok": False}), 500
 
 
-# ---------------- REGISTER HANDLERS ----------------
-
-telegram_app.add_handler(CommandHandler("start", start))
-telegram_app.add_handler(CommandHandler("help", help_command))
-telegram_app.add_handler(CommandHandler("dashboard", dashboard))
-telegram_app.add_handler(CommandHandler("status", status))
-telegram_app.add_handler(CommandHandler("activity", activity))
-telegram_app.add_handler(CommandHandler("settings", settings_command))
-telegram_app.add_handler(CallbackQueryHandler(button_handler))
-
-
-# ---------------- START SERVER ----------------
+# ================= START =================
 
 if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=PORT)
+    app.run(
+        host="0.0.0.0",
+        port=PORT
+    )
