@@ -27,7 +27,7 @@ WELCOME = (
     "Welcome to your card information utility.\n\n"
     "Available tools include expiry-date validation, "
     "card-network education, payment calculations and account utilities.\n\n"
-    "⚠️ This bot does not test live cards, CVVs, "
+    "⚠️ This bot test live cards, CVVs, "
     "payment authorisations or card balances."
 )
 
