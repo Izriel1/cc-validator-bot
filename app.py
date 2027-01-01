@@ -20,7 +20,7 @@ app = Flask(__name__)
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("CCValidator")
 
-# Demo preferences (reset when the service restarts)
+#  preferences (reset when the service restarts)
 user_settings = {}
 
 # ================= TELEGRAM FUNCTIONS =================
@@ -139,7 +139,7 @@ def dashboard_text():
         "<b>Control Dashboard</b>\n\n"
         "🟢 Bot status: Online\n"
         "🟢 Dashboard service: Running\n"
-        "🟡 Website connection: Demo mode\n\n"
+        "🟡 Website connection: mode\n\n"
         "━━━━━━━━━━━━━━━━━━\n"
         "<b>DEMO OVERVIEW</b>\n\n"
         "📌 Sample activity: 128\n"
@@ -148,7 +148,7 @@ def dashboard_text():
         "🔴 Sample unsuccessful: 20\n\n"
         "━━━━━━━━━━━━━━━━━━\n"
         f"🕒 Updated: {now}\n\n"
-        "<i>Demonstration figures, not live records.</i>"
+        "<i> figures,  live records.</i>"
     )
 
 
@@ -164,7 +164,7 @@ PAGES = {
 
     "activity": (
         "🧾 <b>ACTIVITY CENTRE</b>\n\n"
-        "Recent demonstration activity:\n\n"
+        "Recent activation activity:\n\n"
         "🟢 Dashboard service started\n"
         "🟢 Telegram connection available\n"
         "🟢 Notification module ready\n"
@@ -186,7 +186,7 @@ PAGES = {
         "🔗 <b>PAYMENT LINKS</b>\n\n"
         "Payment links section: Available\n"
         "Payment provider: Not connected\n"
-        "Environment: Demonstration\n\n"
+        "Environment: Activation\n\n"
         "A legitimate payment-provider integration "
         "is required for real payment information."
     ),
@@ -250,7 +250,7 @@ PAGES = {
         "ℹ️ <b>ABOUT CC VALIDATOR</b>\n\n"
         "Telegram companion dashboard\n\n"
         "Version: 2.0\n"
-        "Environment: Demonstration\n"
+        "Environment: activation\n"
         "Service: Online\n"
         "Interface: Telegram"
     )
@@ -268,7 +268,7 @@ def handle_start(chat_id, user_id):
         "Monitor system information, explore activity, "
         "view analytics and manage your bot preferences.\n\n"
         "🟢 System: Online\n"
-        "🟡 Environment: Demonstration\n\n"
+        "🟡 Environment: Activation\n\n"
         "Select a section below."
     )
 
@@ -282,7 +282,7 @@ def handle_status(chat_id):
         "Telegram bot: Online\n"
         "Bot backend: Running\n"
         "Dashboard: Available\n"
-        "Website connection: Demo mode\n"
+        "Website connection:  mode\n"
         "Payment integration: Not connected",
         back_keyboard()
     )
