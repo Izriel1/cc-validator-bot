@@ -1,4 +1,3 @@
-
 import os
 import logging
 import requests
@@ -20,7 +19,7 @@ app = Flask(__name__)
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("CCValidator")
 
-#  preferences (reset when the service restarts)
+# Preferences (reset when the service restarts)
 user_settings = {}
 
 # ================= TELEGRAM FUNCTIONS =================
@@ -102,7 +101,10 @@ def main_keyboard():
                 {"text": "📚 Documentation", "callback_data": "docs"}
             ],
             [
-                {"text": "🆘 Support", "callback_data": "support"},
+                {"text": "🧪 Test Records", "callback_data": "testrecords"},
+                {"text": "🆘 Support", "callback_data": "support"}
+            ],
+            [
                 {"text": "ℹ️ About", "callback_data": "about"}
             ]
         ]
@@ -139,7 +141,7 @@ def dashboard_text():
         "<b>Control Dashboard</b>\n\n"
         "🟢 Bot status: Online\n"
         "🟢 Dashboard service: Running\n"
-        "🟡 Website connection: mode\n\n"
+        "🟡 Website connection: Not connected\n\n"
         "━━━━━━━━━━━━━━━━━━\n"
         "<b>DEMO OVERVIEW</b>\n\n"
         "📌 Sample activity: 128\n"
@@ -148,7 +150,7 @@ def dashboard_text():
         "🔴 Sample unsuccessful: 20\n\n"
         "━━━━━━━━━━━━━━━━━━\n"
         f"🕒 Updated: {now}\n\n"
-        "<i> figures,  live records.</i>"
+        "<i>Illustrative figures only; no live records.</i>"
     )
 
 
@@ -236,6 +238,7 @@ PAGES = {
         "/status — Service status\n"
         "/activity — Recent demo activity\n"
         "/settings — Bot preferences\n"
+        "/testrecords — Fictional expiry examples\n"
         "/help — Command guide"
     ),
 
@@ -249,12 +252,59 @@ PAGES = {
     "about": (
         "ℹ️ <b>ABOUT CC VALIDATOR</b>\n\n"
         "Telegram companion dashboard\n\n"
-        "Version: 2.0\n"
-        "Environment: activation\n"
+        "Version: 2.1\n"
+        "Environment: Demonstration\n"
         "Service: Online\n"
         "Interface: Telegram"
     )
 }
+
+
+# ================= SAFE SAMPLE TEST RECORDS =================
+# Fictional UI fixtures only. No payment-card data is stored.
+
+SAMPLE_RECORDS = [
+    {"id": "SAMPLE-001", "expiry": "01/2025"},
+    {"id": "SAMPLE-002", "expiry": "06/2027"},
+    {"id": "SAMPLE-003", "expiry": "11/2026"},
+    {"id": "SAMPLE-004", "expiry": "03/2028"},
+    {"id": "SAMPLE-005", "expiry": "09/2024"},
+    {"id": "SAMPLE-006", "expiry": "12/2029"},
+]
+
+
+def sample_records_text():
+    now = datetime.now(timezone.utc)
+
+    lines = [
+        "🧪 <b>FICTIONAL TEST RECORDS</b>",
+        "\nThese are sample date fixtures only.",
+        "No card numbers or CVVs are present or checked.",
+        "━━━━━━━━━━━━━━━━━━"
+    ]
+
+    for record in SAMPLE_RECORDS:
+        month_text, year_text = record["expiry"].split("/")
+        expiry_month = int(month_text)
+        expiry_year = int(year_text)
+
+        expired = (expiry_year, expiry_month) < (now.year, now.month)
+        status = "🔴 Expired (sample)" if expired else "🟢 Not expired (sample)"
+
+        lines.append(
+            f"\n<b>{record['id']}</b>\n"
+            f"Expiry example: {record['expiry']}\n"
+            f"Date status: {status}\n"
+            "Card number: Not collected\n"
+            "CVV: Not collected"
+        )
+
+    lines.append(
+        "\n━━━━━━━━━━━━━━━━━━\n"
+        "<i>Fictional demonstration data only.</i>"
+    )
+
+    return "\n".join(lines)
 
 
 # ================= COMMAND HANDLERS =================
@@ -282,7 +332,7 @@ def handle_status(chat_id):
         "Telegram bot: Online\n"
         "Bot backend: Running\n"
         "Dashboard: Available\n"
-        "Website connection:  mode\n"
+        "Website connection: Not connected\n"
         "Payment integration: Not connected",
         back_keyboard()
     )
@@ -310,6 +360,14 @@ def handle_settings(chat_id, user_id):
     )
 
 
+def handle_testrecords(chat_id):
+    send_message(
+        chat_id,
+        sample_records_text(),
+        back_keyboard()
+    )
+
+
 def handle_help(chat_id):
     send_message(
         chat_id,
@@ -319,6 +377,7 @@ def handle_help(chat_id):
         "/status — Check system status\n"
         "/activity — View activity\n"
         "/settings — Manage preferences\n"
+        "/testrecords — Fictional expiry examples\n"
         "/help — Show this guide",
         back_keyboard()
     )
@@ -399,6 +458,15 @@ def handle_callback(callback):
         )
         return
 
+    if data == "testrecords":
+        edit_message(
+            chat_id,
+            message_id,
+            sample_records_text(),
+            back_keyboard()
+        )
+        return
+
     if data in PAGES:
         edit_message(
             chat_id,
@@ -455,6 +523,9 @@ def process_update(data):
     elif command == "/settings":
         handle_settings(chat_id, user_id)
 
+    elif command == "/testrecords":
+        handle_testrecords(chat_id)
+
     else:
         send_message(
             chat_id,
@@ -472,7 +543,7 @@ def home():
     return jsonify({
         "service": "CC Validator Telegram Bot",
         "status": "online",
-        "version": "2.0"
+        "version": "2.1"
     })
 
 
